@@ -38,22 +38,20 @@ The data comes from the `speff2trial` R package. After excluding one patient wit
 - Baseline CD4 count was the strongest predictor in every model.
 - Symptomatic patients had worse outcomes by every measure.
 - Model discrimination for the logistic regression was modest (AUROC = 0.688), and the Hosmer-Lemeshow test was borderline (p = 0.059 with 10 groups).
-
+  
 ## Repository Structure
 
-```
-├── scripts/
-│   ├── Part1_LinearRegression.Rmd
-│   ├── Part2_LogisticRegression.Rmd
-│   └── Part3_SurvivalAnalysis.Rmd
-├── output/
-│   ├── Part1_LinearRegression.html
-│   ├── Part2_LogisticRegression.html
-│   └── Part3_SurvivalAnalysis.html
-├── report/
-│   └── ACTG175_Analysis_Report.docx
-└── README.md
-```
+- **scripts/** — R Markdown source files
+  - Part1_LinearRegression.Rmd
+  - Part2_LogisticRegression.Rmd
+  - Part3_SurvivalAnalysis.Rmd
+- **output/** — Knitted HTML results
+  - Part1_LinearRegression.html
+  - Part2_LogisticRegression.html
+  - Part3_SurvivalAnalysis.html
+- **report/** — Written analysis
+  - ACTG175_Analysis_Report.docx
+- README.md
 
 ## How to Reproduce
 
