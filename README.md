@@ -41,6 +41,7 @@ The data comes from the `speff2trial` R package. After excluding one patient wit
 
 ## Repository Structure
 
+```
 ├── scripts/
 │   ├── Part1_LinearRegression.Rmd
 │   ├── Part2_LogisticRegression.Rmd
@@ -52,6 +53,7 @@ The data comes from the `speff2trial` R package. After excluding one patient wit
 ├── report/
 │   └── ACTG175_Analysis_Report.docx
 └── README.md
+```
 
 ## How to Reproduce
 
