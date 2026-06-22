@@ -1,0 +1,483 @@
+---
+title: "ACTG 175 HIV Clinical Trial Analysis"
+subtitle: "Part 2: Logistic Regression — Predictors of Disease Progression or Death"
+author: "Nicholas Delena Cardoso de Mello"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 5)
+```
+
+
+# Setup
+
+```{r packages}
+## Load packages
+library(speff2trial)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(aod)
+library(multcomp)
+library(lmtest)
+library(ResourceSelection)
+library(pROC)
+
+## Copy functions
+logit    = qlogis
+invlogit = plogis
+```
+
+```{r import}
+## Import data
+data(ACTG175)
+mydata = ACTG175
+
+## Exclude patient with cd40 = 0
+mydata = mydata[mydata$cd40 > 0, ]
+
+## Check data
+dim(mydata)
+names(mydata)
+head(mydata)
+
+## Check outcome
+table(mydata$cens)
+```
+
+We have 2,136 patients after exclusion. Of these, 521 (24.4%) experienced disease progression or death and 1,615 (75.6%) were censored.
+
+# Part I: Exploratory Data Analysis
+
+## Event vs Continuous Predictors
+
+```{r eda-age}
+## Jittered scatterplot: cens vs age with loess (probability scale)
+ggplot(data = mydata, aes(x=age, y=cens)) +
+  geom_jitter(shape=1, size=3, width = 0.0, height = 0.05) +
+  geom_smooth(stat='smooth', se=F, col='blue') +
+  labs(y = "Disease progression or death (0=No, 1=Yes)", x = "Age (years)") +
+  theme_classic()
+
+## Loess on the logit scale
+mydata$loess_cens_age = fitted(loess(cens ~ age, data=mydata))
+mydata$logit_cens_age = logit(mydata$loess_cens_age)
+
+ggplot(data = mydata, aes(x=age, y=logit_cens_age)) +
+  geom_line(stat='smooth', se=F, col='blue') +
+  labs(y = "Log odds of disease progression or death", x = "Age (years)") +
+  theme_classic()
+```
+
+The probability of the event increases slightly with age. On the logit scale the trend is roughly linear, so age can be modeled without polynomial terms.
+
+```{r eda-cd40}
+## Jittered scatterplot: cens vs baseline CD4 (probability scale)
+ggplot(data = mydata, aes(x=cd40, y=cens)) +
+  geom_jitter(shape=1, size=3, width = 0.0, height = 0.05) +
+  geom_smooth(stat='smooth', se=F, col='blue') +
+  labs(y = "Disease progression or death (0=No, 1=Yes)", x = "Baseline CD4 count") +
+  theme_classic()
+
+## Loess on the logit scale
+mydata$loess_cens_cd40 = fitted(loess(cens ~ cd40, data=mydata))
+mydata$logit_cens_cd40 = logit(mydata$loess_cens_cd40)
+
+ggplot(data = mydata, aes(x=cd40, y=logit_cens_cd40)) +
+  geom_line(stat='smooth', se=F, col='blue') +
+  labs(y = "Log odds of disease progression or death", x = "Baseline CD4 count") +
+  theme_classic()
+```
+
+Higher baseline CD4 is associated with lower probability of the event. The logit-scale LOESS is approximately linear, supporting a linear term for CD4.
+
+```{r eda-karnof}
+## Jittered scatterplot: cens vs Karnofsky score (probability scale)
+ggplot(data = mydata, aes(x=karnof, y=cens)) +
+  geom_jitter(shape=1, size=3, width = 0.0, height = 0.05) +
+  geom_smooth(stat='smooth', se=F, col='blue') +
+  labs(y = "Disease progression or death (0=No, 1=Yes)", x = "Karnofsky score") +
+  theme_classic()
+
+## Loess on the logit scale
+mydata$loess_cens_karnof = fitted(loess(cens ~ karnof, data=mydata))
+mydata$logit_cens_karnof = logit(mydata$loess_cens_karnof)
+
+ggplot(data = mydata, aes(x=karnof, y=logit_cens_karnof)) +
+  geom_line(stat='smooth', se=F, col='blue') +
+  labs(y = "Log odds of disease progression or death", x = "Karnofsky score") +
+  theme_classic()
+```
+
+Higher Karnofsky scores (better functional status) are associated with lower event probability. The logit-scale curve is roughly linear.
+
+## Event vs Categorical Predictors
+
+```{r eda-treat-freq}
+## Frequency table: event by treatment
+mydata %>%
+  group_by(treat) %>%
+  summarise(n      = sum(!is.na(cens)),
+            p      = mean(cens, na.rm = TRUE),
+            odds   = mean(cens, na.rm = TRUE) / (1 - mean(cens, na.rm = TRUE)),
+            logitp = logit(mean(cens, na.rm = TRUE)))
+```
+
+The ZDV-only group has a 34.0% event rate versus 21.2% in the combination group. The odds are about twice as high for ZDV monotherapy.
+
+```{r eda-gender-freq}
+## Frequency table: event by gender
+mydata %>%
+  group_by(gender) %>%
+  summarise(n      = sum(!is.na(cens)),
+            p      = mean(cens, na.rm = TRUE),
+            odds   = mean(cens, na.rm = TRUE) / (1 - mean(cens, na.rm = TRUE)),
+            logitp = logit(mean(cens, na.rm = TRUE)))
+```
+
+Males have a slightly higher event rate (25.3%) than females (20.2%).
+
+```{r eda-race-freq}
+## Frequency table: event by race
+mydata %>%
+  group_by(race) %>%
+  summarise(n      = sum(!is.na(cens)),
+            p      = mean(cens, na.rm = TRUE),
+            odds   = mean(cens, na.rm = TRUE) / (1 - mean(cens, na.rm = TRUE)),
+            logitp = logit(mean(cens, na.rm = TRUE)))
+```
+
+White patients have a somewhat higher event rate (25.9%) than non-white patients (20.7%).
+
+```{r eda-symptom-freq}
+## Frequency table: event by symptomatic status
+mydata %>%
+  group_by(symptom) %>%
+  summarise(n      = sum(!is.na(cens)),
+            p      = mean(cens, na.rm = TRUE),
+            odds   = mean(cens, na.rm = TRUE) / (1 - mean(cens, na.rm = TRUE)),
+            logitp = logit(mean(cens, na.rm = TRUE)))
+```
+
+Symptomatic patients have a 36.5% event rate compared to 21.9% for asymptomatic. This is the largest crude difference among the categorical predictors.
+
+```{r eda-drugs-freq}
+## Frequency table: event by IV drug use history
+mydata %>%
+  group_by(drugs) %>%
+  summarise(n      = sum(!is.na(cens)),
+            p      = mean(cens, na.rm = TRUE),
+            odds   = mean(cens, na.rm = TRUE) / (1 - mean(cens, na.rm = TRUE)),
+            logitp = logit(mean(cens, na.rm = TRUE)))
+```
+
+Patients with IV drug use history actually have a lower event rate (18.9% vs. 25.2%).
+
+## Rescaling
+
+```{r rescale}
+## Rescale age to 10-year units
+mydata$age10 = mydata$age / 10
+
+## Rescale baseline CD4 to 100-unit increments
+mydata$cd40_100 = mydata$cd40 / 100
+```
+
+Age is rescaled to 10-year units and baseline CD4 to 100-unit increments for more interpretable odds ratios.
+
+# Part II: Simple Logistic Regression
+
+## Unadjusted model: Treatment
+
+```{r slr-treat}
+## Fit a simple logistic model
+mod.treat = glm(cens ~ treat, data=mydata, family="binomial")
+
+nobs(mod.treat)
+summary(mod.treat)
+confint.default(mod.treat)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod.treat), confint.default(mod.treat))
+exp(cbind(coefficients(mod.treat), confint.default(mod.treat)))
+```
+
+Treatment cuts the odds of the event roughly in half (OR = 0.52, 95% CI: 0.42, 0.65; p < 0.001).
+
+## Unadjusted model: Baseline CD4
+
+```{r slr-cd40}
+## Fit a simple logistic model
+mod.cd40 = glm(cens ~ cd40_100, data=mydata, family="binomial")
+
+nobs(mod.cd40)
+summary(mod.cd40)
+confint.default(mod.cd40)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod.cd40), confint.default(mod.cd40))
+exp(cbind(coefficients(mod.cd40), confint.default(mod.cd40)))
+```
+
+Each 100-unit increase in baseline CD4 is associated with 35% lower odds of the event (OR = 0.65, p < 0.001).
+
+## Unadjusted model: Age
+
+```{r slr-age}
+## Fit a simple logistic model
+mod.age = glm(cens ~ age10, data=mydata, family="binomial")
+
+nobs(mod.age)
+summary(mod.age)
+confint.default(mod.age)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod.age), confint.default(mod.age))
+exp(cbind(coefficients(mod.age), confint.default(mod.age)))
+```
+
+Each 10-year increase in age raises the odds by about 21% (OR = 1.21, p = 0.001).
+
+# Part III: Multiple Logistic Regression
+
+## Model 1: Treatment + Baseline CD4
+
+```{r mlr-mod1}
+## Fit the model
+mod1 = glm(cens ~ treat + cd40_100, data=mydata, family="binomial")
+
+nobs(mod1)
+summary(mod1)
+confint.default(mod1)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod1), confint.default(mod1))
+exp(cbind(coefficients(mod1), confint.default(mod1)))
+```
+
+After adjusting for baseline CD4, the treatment OR drops slightly to 0.50. Both predictors remain highly significant.
+
+## Model 2: Adding age and gender
+
+```{r mlr-mod2}
+## Fit the model
+mod2 = glm(cens ~ treat + cd40_100 + age10 + gender, data=mydata, family="binomial")
+
+nobs(mod2)
+summary(mod2)
+confint.default(mod2)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod2), confint.default(mod2))
+exp(cbind(coefficients(mod2), confint.default(mod2)))
+```
+
+Age is significant (OR = 1.19 per 10 years, p = 0.003). Gender is borderline (p = 0.072) and its CI includes 1.
+
+## Model 3: Adding symptom, drugs, and Karnofsky score
+
+```{r mlr-mod3}
+## Fit the model
+mod3 = glm(cens ~ treat + cd40_100 + age10 + gender + symptom + drugs + karnof,
+           data=mydata, family="binomial")
+
+nobs(mod3)
+summary(mod3)
+confint.default(mod3)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod3), confint.default(mod3))
+exp(cbind(coefficients(mod3), confint.default(mod3)))
+```
+
+In the full model, treatment (OR = 0.49), baseline CD4 (OR = 0.67 per 100), symptom (OR = 1.74), drugs (OR = 0.65), and Karnofsky score (OR = 0.97 per unit) are all significant. Gender is not (p = 0.253).
+
+## Confounding Assessment
+
+```{r confounding}
+## Compare treatment OR across models
+exp(cbind(
+  unadjusted = coef(mod.treat)["treat"],
+  mod1       = coef(mod1)["treat"],
+  mod2       = coef(mod2)["treat"],
+  mod3       = coef(mod3)["treat"]
+))
+```
+
+The treatment OR is stable across all models (0.52, 0.50, 0.49, 0.49), indicating no confounding by the included covariates.
+
+## Likelihood Ratio Test: Model 1 vs Model 3
+
+```{r lrtest}
+## Likelihood ratio test
+lmtest::lrtest(mod1, mod3)
+```
+
+The LR test is significant (X² = 49.6, df = 5, p < 0.001), confirming that the additional predictors in Model 3 improve the model fit over Model 1.
+
+# Part IV: Interaction — Does the treatment effect differ by gender?
+
+```{r interaction}
+## Gender as an effect modifier
+mod4 = glm(cens ~ treat + cd40_100 + age10 + gender + symptom + drugs + karnof
+           + treat*gender,
+           data=mydata, family="binomial")
+
+nobs(mod4)
+summary(mod4)
+confint.default(mod4)
+
+## Log-odds and odds ratio table
+cbind(coefficients(mod4), confint.default(mod4))
+exp(cbind(coefficients(mod4), confint.default(mod4)))
+
+## Linear combination: treatment effect for males (gender=1)
+names(coef(mod4))
+lincom = multcomp::glht(mod4, linfct = c("treat + treat:gender = 0"))
+summary(lincom)
+confint(lincom)
+exp(confint(lincom)$confint[1:3])
+```
+
+The interaction is not significant (p = 0.539). The treatment OR for males is 0.48 (95% CI: 0.37, 0.61), similar to the overall estimate.
+
+```{r interaction-plot}
+## EDA: cens vs age by gender (probability scale)
+ggplot(data = mydata, aes(x=age, y=cens)) +
+  geom_jitter(shape=1, size=3, width = 0.0, height = 0.05) +
+  geom_smooth(stat='smooth', se=F, aes(color = factor(gender))) +
+  scale_color_manual(values = c("0"="red", "1"="blue"),
+                     labels = c("0"="Female","1"="Male")) +
+  labs(y = "Disease progression or death",
+       x = "Age (years)", color="Gender") +
+  theme_classic()
+```
+
+The LOESS curves for males and females follow similar trajectories, consistent with no interaction.
+
+# Part V: Observed vs Predicted Probabilities (Model 3)
+
+```{r obs-vs-pred}
+## Obtain estimated probabilities
+mydata$pr3 = predict(mod3, type='response')
+mydata$xb3 = predict(mod3, type='link')
+
+## Observed and predicted trends: cens vs age (probability scale)
+ggplot(data = mydata, aes(x=age, y=cens)) +
+  geom_jitter(shape=1, size=3, width = 0.0, height = 0.05) +
+  geom_smooth(stat='smooth', se=F, aes(             color='Observed')) +
+  geom_smooth(stat='smooth', se=F, aes(y=pr3,       color='Model 3')) +
+  scale_color_manual(values = c("Observed"="black", "Model 3"="red")) +
+  labs(y = "Pr(Disease progression or death)",
+       x = "Age (years)", color="Legend") +
+  theme_classic()
+
+## Observed and predicted trends: cens vs baseline CD4
+ggplot(data = mydata, aes(x=cd40, y=cens)) +
+  geom_jitter(shape=1, size=3, width = 0.0, height = 0.05) +
+  geom_smooth(stat='smooth', se=F, aes(             color='Observed')) +
+  geom_smooth(stat='smooth', se=F, aes(y=pr3,       color='Model 3')) +
+  scale_color_manual(values = c("Observed"="black", "Model 3"="red")) +
+  labs(y = "Pr(Disease progression or death)",
+       x = "Baseline CD4 count", color="Legend") +
+  theme_classic()
+
+## Observed and predicted trends: cens vs treatment
+mydata %>%
+  group_by(treat) %>%
+  summarise(n      = sum(!is.na(cens)),
+            p_obs  = mean(cens, na.rm = TRUE),
+            p_pred = mean(pr3, na.rm = TRUE))
+```
+
+The observed and predicted curves track closely for both age and baseline CD4. The table shows predicted probabilities match the observed proportions within each treatment group.
+
+# Part VI: Hosmer-Lemeshow Goodness-of-Fit Test
+
+```{r hl-mod3}
+## Hosmer-Lemeshow test for Model 3
+HL = hoslem.test(mydata$cens, fitted(mod3), g=10)
+
+n      = HL$observed[,1] + HL$observed[,2]
+pr_obs = HL$observed[,2] / (HL$observed[,1]+HL$observed[,2])
+pr_exp = HL$expected[,2] / (HL$expected[,1]+HL$expected[,2])
+cbind(n, HL$observed, HL$expected, pr_obs, pr_exp)
+
+HL
+```
+
+With 10 groups, X² = 15.0 (p = 0.059). This is borderline, so we fail to reject adequate fit at the 0.05 level, but it is close.
+
+```{r hl-check}
+## Check if expected counts are >= 5
+## If not, reduce number of groups
+HL6 = hoslem.test(mydata$cens, fitted(mod3), g=6)
+
+n6      = HL6$observed[,1] + HL6$observed[,2]
+pr_obs6 = HL6$observed[,2] / (HL6$observed[,1]+HL6$observed[,2])
+pr_exp6 = HL6$expected[,2] / (HL6$expected[,1]+HL6$expected[,2])
+cbind(n6, HL6$observed, HL6$expected, pr_obs6, pr_exp6)
+
+HL6
+```
+
+With 6 groups, X² = 10.6 (p = 0.031), which rejects adequate fit. All expected counts exceed 5 in both cases, so the test is valid.
+
+# Part VII: ROC Curves and AUROC
+
+```{r roc}
+## Fit models and get predicted probabilities
+pred.treat = predict(mod.treat, type='response')
+pred1      = predict(mod1, type='response')
+pred3      = predict(mod3, type='response')
+
+## ROC curves
+par(pty="s")
+roc.treat = roc(mydata$cens, pred.treat, plot=TRUE, legacy.axes=TRUE, col='green')
+roc.treat
+
+roc1 = roc(mydata$cens, pred1, plot=TRUE, legacy.axes=TRUE, col='blue')
+roc1
+
+roc3 = roc(mydata$cens, pred3, plot=TRUE, legacy.axes=TRUE, col='red')
+roc3
+
+## Overlay ROC curves
+par(pty="s")
+roc(mydata$cens, pred.treat, plot=TRUE, legacy.axes=TRUE, col='green')
+roc(mydata$cens, pred1,      plot=TRUE, legacy.axes=TRUE, col='blue', add=TRUE)
+roc(mydata$cens, pred3,      plot=TRUE, legacy.axes=TRUE, col='red',  add=TRUE)
+legend("bottomright",
+       legend = c("Unadjusted (treat only)",
+                  "Model 1 (treat + CD4)",
+                  "Model 3 (full)"),
+       col = c("green","blue","red"), lty = 1, lwd = 2)
+```
+
+AUROC increases from 0.565 (treatment only) to 0.658 (+ baseline CD4) to 0.688 (full model). The full model has modest but real discriminative ability.
+
+```{r roc-test}
+## Test to compare two AUROCs
+roc.test(roc.treat, roc1)
+roc.test(roc1, roc3)
+roc.test(roc.treat, roc3)
+```
+
+All pairwise DeLong tests are significant (p < 0.001), confirming that each additional set of predictors meaningfully improves discrimination.
+
+```{r roc-data}
+## Obtain ROC curve data
+roc3data = data.frame(sens   = roc3$sensitivities,
+                      spec   = roc3$specificities,
+                      cutoff = roc3$thresholds)
+head(roc3data, 20)
+```
+
+This table shows the sensitivity, specificity, and probability cutoff at each threshold for Model 3.

@@ -1,0 +1,681 @@
+---
+title: "ACTG 175 HIV Clinical Trial Analysis"
+subtitle: "Part 1: Linear Regression — Predictors of CD4 Count at 20 Weeks"
+author: "Nicholas Delena Cardoso de Mello"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 5)
+```
+
+
+# Setup
+
+```{r packages}
+## Load packages
+library(speff2trial)
+library(dplyr)
+library(ggplot2)
+library(aod)
+library(multcomp)
+library(car)
+library(gridExtra)
+```
+
+```{r import}
+## Import data
+data(ACTG175)
+mydata = ACTG175
+
+## Check data
+dim(mydata)
+names(mydata)
+head(mydata)
+```
+
+The dataset has 2,139 patients and 27 variables. Each row is one patient from the ACTG 175 trial.
+
+# Part I: Exploratory Data Analysis
+
+## Outcome: CD4 count at 20 weeks
+
+```{r eda-outcome}
+## Histogram of outcome variable
+hist(mydata$cd420,
+     xlab = "CD4 count at 20 weeks",
+     main = "Distribution of CD4 at 20 weeks",
+     col = "lightblue", border = "black")
+
+summary(mydata$cd420)
+```
+
+The outcome is right-skewed with a mean of 371.3 and median of 353.0. Most patients cluster between 269 and 460.
+
+```{r eda-baseline-cd4}
+## Histogram of baseline CD4
+hist(mydata$cd40,
+     xlab = "Baseline CD4 count",
+     main = "Distribution of Baseline CD4",
+     col = "lightgreen", border = "black")
+
+summary(mydata$cd40)
+```
+
+Baseline CD4 shows a similar right-skewed shape (mean 350.5, median 340.0). One patient has a baseline CD4 of zero, which we handle later.
+
+## CD4 at 20 weeks vs Continuous Predictors
+
+```{r eda-cd420-age}
+## Scatterplot: CD4 at 20 weeks vs Age with loess
+mydata$loess420_age = fitted(loess(cd420 ~ age, data=mydata))
+mydata = mydata[order(mydata$age),]
+
+plot(cd420 ~ age, data=mydata, cex=1.5,
+     ylab = "CD4 count at 20 weeks",
+     xlab = "Age (years)",
+     col = "darkgray")
+lines(loess420_age ~ age, data=mydata, lwd=2, col="blue")
+```
+
+The LOESS curve is fairly flat with a slight downward drift, suggesting a weak negative association between age and CD4 at 20 weeks.
+
+```{r eda-cd420-cd40}
+## Scatterplot: CD4 at 20 weeks vs Baseline CD4 with loess
+mydata$loess420_cd40 = fitted(loess(cd420 ~ cd40, data=mydata))
+mydata = mydata[order(mydata$cd40),]
+
+plot(cd420 ~ cd40, data=mydata, cex=1.5,
+     ylab = "CD4 count at 20 weeks",
+     xlab = "Baseline CD4 count",
+     col = "darkgray")
+lines(loess420_cd40 ~ cd40, data=mydata, lwd=2, col="blue")
+```
+
+There is a strong, roughly linear positive association. Patients who enter the trial with higher CD4 counts tend to maintain higher counts at 20 weeks.
+
+```{r eda-cd420-wtkg}
+## Scatterplot: CD4 at 20 weeks vs Weight with loess
+mydata$loess420_wt = fitted(loess(cd420 ~ wtkg, data=mydata))
+mydata = mydata[order(mydata$wtkg),]
+
+plot(cd420 ~ wtkg, data=mydata, cex=1.5,
+     ylab = "CD4 count at 20 weeks",
+     xlab = "Weight (kg)",
+     col = "darkgray")
+lines(loess420_wt ~ wtkg, data=mydata, lwd=2, col="blue")
+```
+
+The LOESS curve is essentially flat, indicating no meaningful association between weight and CD4 at 20 weeks.
+
+## CD4 at 20 weeks vs Categorical Predictors
+
+```{r eda-cd420-treat}
+## Boxplot by treatment
+boxplot(cd420 ~ treat, data=mydata,
+        xlab = "Treatment (0 = ZDV only, 1 = Other)",
+        ylab = "CD4 count at 20 weeks",
+        col = c("salmon", "lightblue"))
+
+## Frequency table
+mydata %>%
+  group_by(treat) %>%
+  summarise(
+    n    = sum(!is.na(cd420)),
+    mean = mean(cd420, na.rm = TRUE)
+  )
+```
+
+The combination therapy group averages about 47 units higher than ZDV monotherapy (382.9 vs. 336.3).
+
+```{r eda-cd420-gender}
+## Boxplot by gender
+boxplot(cd420 ~ gender, data=mydata,
+        xlab = "Gender (0 = Female, 1 = Male)",
+        ylab = "CD4 count at 20 weeks",
+        col = c("red", "blue"))
+
+## Frequency table
+mydata %>%
+  group_by(gender) %>%
+  summarise(
+    n    = sum(!is.na(cd420)),
+    mean = mean(cd420, na.rm = TRUE)
+  )
+```
+
+Males and females have similar mean CD4 counts at 20 weeks. The sample is predominantly male (83%).
+
+```{r eda-cd420-race}
+## Boxplot by race
+boxplot(cd420 ~ race, data=mydata,
+        xlab = "Race (0 = White, 1 = Non-white)",
+        ylab = "CD4 count at 20 weeks",
+        col = c("lightyellow", "lightcoral"))
+
+## Frequency table
+mydata %>%
+  group_by(race) %>%
+  summarise(
+    n    = sum(!is.na(cd420)),
+    mean = mean(cd420, na.rm = TRUE)
+  )
+```
+
+White and non-white patients show similar distributions, with a small difference in means.
+
+```{r eda-cd420-strat}
+## Boxplot by antiretroviral history
+boxplot(cd420 ~ strat, data=mydata,
+        xlab = "Antiretroviral history (1 = Naive, 2 = >1-52 wks, 3 = >52 wks)",
+        ylab = "CD4 count at 20 weeks",
+        col = c("lightgreen", "lightyellow", "lightcoral"))
+
+## Frequency table
+mydata %>%
+  group_by(strat) %>%
+  summarise(
+    n    = sum(!is.na(cd420)),
+    mean = mean(cd420, na.rm = TRUE)
+  )
+```
+
+Treatment-naive patients have the highest mean CD4 at 20 weeks (409.2), while those with the most prior therapy have the lowest (342.4).
+
+```{r eda-cd420-symptom}
+## Boxplot by symptomatic status
+boxplot(cd420 ~ symptom, data=mydata,
+        xlab = "Symptomatic (0 = Asymptomatic, 1 = Symptomatic)",
+        ylab = "CD4 count at 20 weeks",
+        col = c("lightblue", "salmon"))
+
+## Frequency table
+mydata %>%
+  group_by(symptom) %>%
+  summarise(
+    n    = sum(!is.na(cd420)),
+    mean = mean(cd420, na.rm = TRUE)
+  )
+```
+
+Symptomatic patients average about 48 units lower than asymptomatic patients (331.6 vs. 379.7).
+
+## Log-transformation of Baseline CD4
+
+```{r eda-logcd40}
+## Exclude the patient with cd40 = 0
+mydata = mydata[mydata$cd40 > 0, ]
+dim(mydata)
+
+## Log-transformation of baseline CD4 (base 2)
+mydata$logcd40 = log(mydata$cd40) / log(2)
+
+## Histogram of log-transformed baseline CD4
+hist(mydata$logcd40,
+     xlab = "Log2(Baseline CD4 count)",
+     main = "Distribution of Log2(Baseline CD4)",
+     col = "lightgreen", border = "black")
+
+## Scatterplot with loess
+mydata$loess420_logcd40 = fitted(loess(cd420 ~ logcd40, data=mydata))
+mydata = mydata[order(mydata$logcd40),]
+
+plot(cd420 ~ logcd40, data=mydata, cex=1.5,
+     ylab = "CD4 count at 20 weeks",
+     xlab = "Log2(Baseline CD4 count)",
+     col = "darkgray")
+lines(loess420_logcd40 ~ logcd40, data=mydata, lwd=2, col="blue")
+```
+
+After dropping the patient with cd40 = 0, we have 2,136 observations. The log2 transformation pulls in the right tail and produces a more symmetric distribution. The LOESS curve against the transformed predictor is roughly linear.
+
+## Rescaling Age
+
+```{r rescale-age}
+## Rescale age to 10-year units
+mydata$age10 = mydata$age / 10
+```
+
+Age is divided by 10 so coefficients represent the effect of a 10-year increase.
+
+# Part II: Simple Linear Regression
+
+## CD4 at 20 weeks vs Baseline CD4
+
+```{r slr-cd40}
+## Fit a simple linear regression
+mod = lm(cd420 ~ cd40, data=mydata)
+
+nobs(mod)
+summary(mod)
+confint(mod)
+
+## Elements of coefficient table all together
+cbind(estimate=coef(mod),
+      confint(mod),
+      p.value=coef(summary(mod))[,"Pr(>|t|)"])
+```
+
+Baseline CD4 is the strongest single predictor (R² = 0.349). Each unit increase in baseline CD4 is associated with a 0.79-unit increase in CD4 at 20 weeks (p < 0.001).
+
+## CD4 at 20 weeks vs Treatment
+
+```{r slr-treat}
+## Fit a simple linear regression
+mod.treat = lm(cd420 ~ treat, data=mydata)
+
+nobs(mod.treat)
+summary(mod.treat)
+confint(mod.treat)
+
+cbind(estimate=coef(mod.treat),
+      confint(mod.treat),
+      p.value=coef(summary(mod.treat))[,"Pr(>|t|)"])
+```
+
+Combination therapy patients have 46.6 higher CD4 counts on average than ZDV monotherapy (95% CI: 31.2, 62.1; p < 0.001).
+
+## CD4 at 20 weeks vs Age (rescaled)
+
+```{r slr-age}
+## Fit a simple linear regression with rescaled age
+mod.age = lm(cd420 ~ age10, data=mydata)
+
+nobs(mod.age)
+summary(mod.age)
+confint(mod.age)
+
+cbind(estimate=coef(mod.age),
+      confint(mod.age),
+      p.value=coef(summary(mod.age))[,"Pr(>|t|)"])
+```
+
+A 10-year increase in age is associated with a 7.6-unit decrease in CD4 at 20 weeks (p = 0.036). The effect is small and explains very little variance on its own.
+
+# Part III: Multiple Linear Regression
+
+## Model 1: Treatment adjusted for baseline CD4
+
+```{r mlr-mod1}
+## Fit the model
+mod1 = lm(cd420 ~ treat + cd40, data=mydata, na.action=na.exclude)
+
+nobs(mod1)
+summary(mod1)
+confint(mod1)
+
+cbind(estimate=coef(mod1),
+      confint(mod1),
+      p.value=coef(summary(mod1))[,"Pr(>|t|)"])
+```
+
+After adjusting for baseline CD4, the treatment effect increases slightly to 48.8. Both predictors are highly significant.
+
+## Model 2: Adding age and gender
+
+```{r mlr-mod2}
+## Fit the model
+mod2 = lm(cd420 ~ treat + cd40 + age10 + gender, data=mydata, na.action=na.exclude)
+
+nobs(mod2)
+summary(mod2)
+confint(mod2)
+
+cbind(estimate=coef(mod2),
+      confint(mod2),
+      p.value=coef(summary(mod2))[,"Pr(>|t|)"])
+```
+
+Adding age and gender does not change the treatment or baseline CD4 estimates meaningfully. Gender is not significant in this model.
+
+## Model 3: Adding symptomatic status and antiretroviral history
+
+```{r mlr-mod3}
+## Create dummy variables for antiretroviral history (strat)
+attach(mydata)
+mydata$strat1 = ifelse(!is.na(strat), as.numeric(strat==1), NA)
+mydata$strat2 = ifelse(!is.na(strat), as.numeric(strat==2), NA)
+mydata$strat3 = ifelse(!is.na(strat), as.numeric(strat==3), NA)
+detach(mydata)
+
+## Check created dummy variables
+attach(mydata)
+table(strat, strat1, useNA = c("always"))
+table(strat, strat2, useNA = c("always"))
+table(strat, strat3, useNA = c("always"))
+detach(mydata)
+
+## Fit the model (strat1 = Naive is reference)
+mod3 = lm(cd420 ~ treat + cd40 + age10 + gender + symptom + strat2 + strat3,
+          data=mydata, na.action=na.exclude)
+
+nobs(mod3)
+summary(mod3)
+confint(mod3)
+
+cbind(estimate=coef(mod3),
+      confint(mod3),
+      p.value=coef(summary(mod3))[,"Pr(>|t|)"])
+
+## Global test for antiretroviral history
+wald.test(Sigma = vcov(mod3), b = coef(mod3),
+          Terms = 7:8, verbose = T)
+```
+
+Model 3 is the fully adjusted model (R² = 0.394). The Wald test confirms that antiretroviral history is a significant predictor overall (X² = 71.7, p < 0.001). Treatment remains significant at 49.1 units higher for the combination group.
+
+## Confounding Assessment
+
+```{r confounding}
+## Compare treatment coefficient across models
+cbind(
+  unadjusted = coef(mod.treat)["treat"],
+  mod1       = coef(mod1)["treat"],
+  mod2       = coef(mod2)["treat"],
+  mod3       = coef(mod3)["treat"]
+)
+```
+
+The treatment coefficient is stable across all models (46.6 to 49.1), so none of the added covariates confound the treatment-outcome association.
+
+## Multicollinearity
+
+```{r vif}
+## Check VIF for Model 3
+vif(mod3)
+```
+
+All VIFs are near 1.0, confirming no multicollinearity among the predictors.
+
+# Part IV: Log-transformation of Baseline CD4
+
+```{r mlr-logcd40}
+## Fit model with log-transformed baseline CD4
+mod4 = lm(cd420 ~ treat + logcd40 + age10 + gender + symptom + strat2 + strat3,
+          data=mydata, na.action=na.exclude)
+
+nobs(mod4)
+summary(mod4)
+confint(mod4)
+
+cbind(estimate=coef(mod4),
+      confint(mod4),
+      p.value=coef(summary(mod4))[,"Pr(>|t|)"])
+```
+
+Using log2(baseline CD4) gives a slightly higher R² (0.396 vs. 0.394). The logcd40 coefficient of 166.7 means a doubling of baseline CD4 is associated with a 166.7-unit increase in CD4 at 20 weeks.
+
+# Part V: Observed vs Modeled Trends (Model 3)
+
+```{r obs-vs-model}
+## Compute fitted values and residuals
+mydata$fitted3 = fitted(mod3)
+mydata$resid3  = resid(mod3)
+
+## Obtain complete records
+mydata_comp = mydata[!is.na(mydata$resid3), ]
+
+
+## Scatterplot: observed and modeled trends (CD4 at 20 weeks vs Age)
+ggplot(mydata_comp, aes(y = cd420, x = age)) +
+  geom_point(size=3, shape=1) +
+  geom_smooth(aes(             color = "Observed"),    method = "loess", se = FALSE) +
+  geom_smooth(aes(y = fitted3, color = "Model-based"), method = "loess", se = FALSE) +
+  scale_color_manual(values = c("Observed"="red", "Model-based"="blue")) +
+  labs(y = "CD4 count at 20 weeks", x = "Age (years)", color="Legend") +
+  theme_classic()
+
+## Observed and modeled trends only
+ggplot(mydata_comp, aes(y = cd420, x = age)) +
+  geom_smooth(aes(             color = "Observed"),    method = "loess", se = FALSE) +
+  geom_smooth(aes(y = fitted3, color = "Model-based"), method = "loess", se = FALSE) +
+  scale_color_manual(values = c("Observed"="red", "Model-based"="blue")) +
+  labs(y = "CD4 count at 20 weeks", x = "Age (years)", color="Legend") +
+  theme_classic()
+
+
+## Observed and modeled trends (CD4 at 20 weeks vs Baseline CD4)
+ggplot(mydata_comp, aes(y = cd420, x = cd40)) +
+  geom_smooth(aes(             color = "Observed"),    method = "loess", se = FALSE) +
+  geom_smooth(aes(y = fitted3, color = "Model-based"), method = "loess", se = FALSE) +
+  scale_color_manual(values = c("Observed"="red", "Model-based"="blue")) +
+  labs(y = "CD4 count at 20 weeks", x = "Baseline CD4 count", color="Legend") +
+  theme_classic()
+
+
+## Observed and modeled trends (CD4 at 20 weeks vs Treatment)
+ggplot(mydata_comp, aes(y = cd420, x = factor(treat))) +
+  geom_boxplot(alpha = 0.5, width = 0.5, outlier.size = 3, staplewidth = 0.5) +
+  stat_summary(aes(             color="Observed"),     fun = mean, geom = "line", group = 1) +
+  stat_summary(aes(y = fitted3, color="Model-based"), fun = mean, geom = "line", group = 1, linetype = "dashed") +
+  scale_color_manual(values = c("Observed"="red", "Model-based"="blue")) +
+  labs(y = "CD4 count at 20 weeks", x = "Treatment (0 = ZDV only, 1 = Other)", color="Legend") +
+  theme_classic()
+
+
+## Observed and modeled trends (CD4 at 20 weeks vs Gender)
+ggplot(mydata_comp, aes(y = cd420, x = factor(gender))) +
+  stat_summary(aes(             color="Observed"),     fun = mean, geom = "line", group = 1) +
+  stat_summary(aes(y = fitted3, color="Model-based"), fun = mean, geom = "line", group = 1, linetype = "dashed") +
+  scale_color_manual(values = c("Observed"="red", "Model-based"="blue")) +
+  labs(y = "CD4 count at 20 weeks", x = "Gender (0 = Female, 1 = Male)", color="Legend") +
+  theme_classic()
+
+
+## Observed and modeled trends (CD4 at 20 weeks vs Antiretroviral history)
+ggplot(mydata_comp, aes(y = cd420, x = factor(strat))) +
+  geom_boxplot(alpha = 0.5, width = 0.5, outlier.size = 3, staplewidth = 0.5) +
+  stat_summary(aes(             color="Observed"),     fun = mean, geom = "line", group = 1) +
+  stat_summary(aes(y = fitted3, color="Model-based"), fun = mean, geom = "line", group = 1, linetype = "dashed") +
+  scale_color_manual(values = c("Observed"="red", "Model-based"="blue")) +
+  labs(y = "CD4 count at 20 weeks", x = "Antiretroviral History", color="Legend") +
+  theme_classic()
+```
+
+The red line (observed LOESS) and blue line (model-based) track each other closely across all predictors. This suggests Model 3 captures the main trends in the data reasonably well.
+
+# Part VI: Model Diagnostics (Model 3)
+
+## Residual vs Fitted Value Plot
+
+```{r diag-resid-fitted}
+## ggplot
+ggplot(mydata_comp, aes(y = resid3, x = fitted3)) +
+  geom_point(size=3, shape=1) +
+  geom_hline(yintercept = 0, color = "red", lwd=1.5) +
+  labs(y = "Residuals", x = "Fitted value / expected CD4 at 20 weeks") +
+  theme_classic()
+
+## base R
+plot(resid3 ~ fitted3, data = mydata_comp,
+     xlab = "Fitted value / expected CD4 at 20 weeks",
+     ylab = "Residuals")
+abline(h = 0, col = "red", lwd=2)
+```
+
+Residuals are scattered roughly evenly around zero with no obvious funnel shape, supporting constant variance.
+
+## Residual vs Predictor Plots
+
+```{r diag-resid-age}
+## Residual vs Age
+ggplot(mydata_comp, aes(y = resid3, x = age)) +
+  geom_point(size=3, shape=1) +
+  geom_hline(yintercept = 0, color = "red", lwd=1.5) +
+  labs(y = "Residuals", x = "Age (years)") +
+  theme_classic()
+
+plot(resid3 ~ age, data = mydata_comp,
+     xlab = "Age (years)",
+     ylab = "Residuals")
+abline(h = 0, col = "red", lwd = 2)
+```
+
+```{r diag-resid-cd40}
+## Residual vs Baseline CD4
+ggplot(mydata_comp, aes(y = resid3, x = cd40)) +
+  geom_point(size=3, shape=1) +
+  geom_hline(yintercept = 0, color = "red", lwd=1.5) +
+  labs(y = "Residuals", x = "Baseline CD4 count") +
+  theme_classic()
+
+plot(resid3 ~ cd40, data = mydata_comp,
+     xlab = "Baseline CD4 count",
+     ylab = "Residuals")
+abline(h = 0, col = "red", lwd = 2)
+```
+
+```{r diag-resid-treat}
+## Residual vs Treatment
+ggplot(mydata_comp, aes(y = resid3, x = factor(treat))) +
+  geom_point(size=3, shape=1) +
+  geom_hline(yintercept = 0, color = "red", lwd=1.5) +
+  labs(y = "Residuals", x = "Treatment (0 = ZDV only, 1 = Other)") +
+  theme_classic()
+
+boxplot(resid3 ~ factor(treat), data = mydata_comp,
+        xlab = "Treatment (0 = ZDV only, 1 = Other)",
+        ylab = "Residuals")
+abline(h = 0, col = "red", lwd = 2)
+```
+
+```{r diag-resid-gender}
+## Residual vs Gender
+boxplot(resid3 ~ factor(gender), data = mydata_comp,
+        xlab = "Gender (0 = Female, 1 = Male)",
+        ylab = "Residuals")
+abline(h = 0, col = "red", lwd = 2)
+```
+
+```{r diag-resid-strat}
+## Residual vs Antiretroviral history
+boxplot(resid3 ~ factor(strat), data = mydata_comp,
+        xlab = "Antiretroviral History",
+        ylab = "Residuals")
+abline(h = 0, col = "red", lwd = 2)
+```
+
+No systematic patterns appear in any of the residual vs. predictor plots. The spread is consistent across levels of each variable.
+
+## Histogram of Residuals
+
+```{r diag-hist}
+## ggplot
+ggplot(mydata_comp, aes(x = resid3)) +
+  geom_histogram(col = "black", fill = "lightblue") +
+  geom_vline(xintercept = 0, color = "red") +
+  labs(x = "Residuals") +
+  theme_classic()
+
+## base R
+hist(mydata_comp$resid3,
+     breaks = 16,
+     xlab = "Residuals",
+     main = "Histogram of Residuals",
+     col = "lightblue", border = "black")
+abline(v = 0, col = "red", lwd = 2)
+```
+
+The histogram is roughly bell-shaped and centered at zero, with some mild right skew.
+
+## Q-Q Plot
+
+```{r diag-qq}
+## ggplot
+ggplot() +
+  geom_qq(aes(sample = rstandard(mod3)), shape = 1, size = 3) +
+  geom_abline(color = "red") +
+  theme_classic()
+
+## base R
+qqnorm(mydata_comp$resid3)
+qqline(mydata_comp$resid3, col="red", lwd = 2)
+```
+
+Points follow the reference line closely through the middle but deviate in the upper tail. This is consistent with the mild right skew seen in the histogram.
+
+# Part VII: Interaction — Does the treatment effect on CD4 differ by gender?
+
+```{r interaction}
+## Gender as an effect modifier
+mod5 = lm(cd420 ~ treat + cd40 + age10 + gender + symptom + strat2 + strat3
+          + treat*gender,
+          data=mydata, na.action=na.exclude)
+
+nobs(mod5)
+summary(mod5)
+confint(mod5)
+
+## Linear combination: treatment effect for males (gender=1)
+names(coef(mod5))
+summary(multcomp::glht(mod5, linfct = c("treat + treat:gender = 0")))
+confint(multcomp::glht(mod5, linfct = c("treat + treat:gender = 0")))
+```
+
+The interaction term is not significant (p = 0.857), so the treatment effect does not differ by gender. The treatment effect for males is 48.6 (95% CI: 36.4, 60.9), nearly identical to the overall estimate.
+
+```{r interaction-plot}
+## Compute fitted values
+mydata$fitted5 = fitted(mod5)
+
+## Fitted lines by gender
+ggplot(mydata, aes(y=cd420, x=cd40)) +
+  geom_point(size=3, shape=1, aes(color=factor(gender))) +
+  geom_smooth(stat='smooth', aes(y=fitted5, color=factor(gender)), se=F) +
+  scale_color_manual(values = c("0"="red", "1"="blue"),
+                     labels = c("0"="Female","1"="Male")) +
+  labs(y = "CD4 count at 20 weeks", x = "Baseline CD4 count", color="Gender") +
+  theme_classic()
+```
+
+The fitted lines for males and females run nearly parallel, visually confirming no interaction.
+
+# Part VIII: Prediction
+
+```{r prediction}
+## Predict CD4 at 20 weeks for a specific patient profile
+## Female, treatment group, age 40, baseline CD4 = 350, asymptomatic, naive
+newdt = data.frame(treat = 1, cd40 = 350, age10 = 4.0, gender = 0,
+                   symptom = 0, strat2 = 0, strat3 = 0)
+
+predict(mod3, newdata=newdt, interval="confidence")
+predict(mod3, newdata=newdt, interval="prediction")
+```
+
+The predicted CD4 at 20 weeks for this patient profile is 412.0. The confidence interval for the mean is narrow (398.0 to 426.0), but the prediction interval is wide (190.3 to 633.7), reflecting individual-level variability.
+
+```{r prediction-band}
+## Compute confidence and prediction bands for mod3
+confband = predict(mod3, newdata=mydata, interval='confidence')
+confband = as.data.frame(confband)
+confband = confband %>%
+  rename(meanfit = fit, meanlb = lwr, meanub = upr)
+
+predband = predict(mod3, newdata=mydata, interval='prediction')
+predband = as.data.frame(predband)
+predband = predband %>%
+  rename(predfit = fit, predlb = lwr, predub = upr)
+
+## Combine data
+mydata2 = cbind(mydata, confband, predband)
+
+## Plot confidence and prediction bands vs baseline CD4
+mydata2 = mydata2[order(mydata2$cd40),]
+
+ggplot(mydata2, aes(y=cd420, x=cd40)) +
+  geom_point(size=3, shape=1, col="darkgray") +
+  geom_line(aes(y = meanfit), linetype='solid',  col='red')  +
+  geom_ribbon(aes(ymin=meanlb, ymax=meanub), alpha=0.1, col='red') +
+  geom_ribbon(aes(ymin=predlb, ymax=predub), alpha=0.1, col='blue') +
+  labs(y = "CD4 count at 20 weeks",
+       x = "Baseline CD4 count") +
+  theme_classic()
+```
+
+The red band (confidence interval for the mean) is narrow, while the blue band (prediction interval for individuals) is much wider. Most observed points fall within the prediction band.
